@@ -18,3 +18,7 @@ volumes/
 
 # Python bytecode
 __pycache__/
+
+# Claude Code local files (never commit)
+CLAUDE.local.md
+.claude/settings.local.json

@@ -90,7 +90,7 @@ filebeat.inputs:
     # is required to be (>= ignore_older + scan_frequency), and short
     # enough that a one-off restart cleans itself up within minutes
     # of being abandoned.
-    clean_inactive: 2m
+    clean_inactive: 65m
     # PER-167: don't tail historic logs that haven't been touched in
     # over an hour. Stops Filebeat from re-ingesting an old day's
     # ``ta-llama-chat.log`` after a Mac reboot when systemd-style

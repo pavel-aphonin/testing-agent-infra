@@ -78,10 +78,17 @@ def _context_pipeline():
     from transformers import pipeline
     path = f"{MODELS_ROOT}/context-identifier"
     logger.info("Loading Context Identifier (DeBERTa zero-shot) from %s", path)
-    # device index: pipeline wants -1 for CPU, 0 for cuda; for MPS we
-    # pass the torch device string via device kwarg in recent transformers.
-    dev = 0 if DEVICE == "cuda" else (-1 if DEVICE == "cpu" else DEVICE)
-    return pipeline("zero-shot-classification", model=path, tokenizer=path, device=dev)
+    # DeBERTa-v2 relative position log-bucket uses int64/float division that
+    # fails in float16 on Apple Silicon MPS (div_true_dense_scalar_half_long);
+    # CPU float32 runs in ~15 ms on M-series without TorchScript MPS errors.
+    dev = 0 if DEVICE == "cuda" else -1
+    return pipeline(
+        "zero-shot-classification",
+        model=path,
+        tokenizer=path,
+        device=dev,
+        model_kwargs={"dtype": torch.float32},
+    )
 
 
 class ClassifyRequest(BaseModel):

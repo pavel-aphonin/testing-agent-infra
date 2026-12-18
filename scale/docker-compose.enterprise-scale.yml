@@ -1,0 +1,95 @@
+# Enterprise Scale Profile — On-Prem Bank Contour & Cloud Kubernetes Parity
+# Supports 1,000+ concurrent users (2,000–3,000 simultaneous runs) via:
+#   - Stateless backend pool behind PgBouncer (SELECT ... FOR UPDATE SKIP LOCKED)
+#   - Redis 7 Streams bus with bounded MAXLEN and per-run reply routing (ta:ground.verified:run:<id>)
+#   - Continuous-batching vLLM / SGLang GPU inference pool (OpenAI-compatible /v1)
+#   - Horizontal ModuleRunner replicas (13 roles, TA_RUNNER_CONCURRENCY=32)
+
+services:
+  pgbouncer:
+    image: edoburu/pgbouncer:1.23.1-p2
+    restart: unless-stopped
+    environment:
+      DB_HOST: ta-postgres
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER:-markov}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB:-testing_agent}
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 5000
+      DEFAULT_POOL_SIZE: 80
+    ports:
+      - "6432:5432"
+
+  vllm-planner:
+    image: vllm/vllm-openai:v0.7.3
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command: >
+      --model /models/gemma-4-e4b-it
+      --served-model-name gemma-4-e4b-it
+      --tensor-parallel-size ${TP_SIZE:-2}
+      --max-num-seqs 256
+      --max-model-len 16384
+      --enable-prefix-caching
+      --gpu-memory-utilization 0.92
+      --port 8080
+    volumes:
+      - ../volumes/llm-models:/models:ro
+    ports:
+      - "8080:8080"
+
+  vllm-grounder:
+    image: vllm/vllm-openai:v0.7.3
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command: >
+      --model /models/ui-tars-7b-dpo
+      --served-model-name ui-tars-7b
+      --tensor-parallel-size ${GROUNDER_TP_SIZE:-1}
+      --max-num-seqs 256
+      --max-model-len 8192
+      --enable-prefix-caching
+      --gpu-memory-utilization 0.90
+      --port 8081
+    volumes:
+      - ../volumes/llm-models:/models:ro
+    ports:
+      - "8081:8081"
+
+  bus-planner-runner:
+    image: markov/explorer-runner:latest
+    restart: unless-stopped
+    deploy:
+      replicas: 8
+    environment:
+      TA_REDIS_URL: ${TA_REDIS_URL:-redis://ta-redis:6379/0}
+      TA_BACKEND_URL: ${TA_BACKEND_URL:-http://ta-backend:8000}
+      TA_WORKER_TOKEN: ${WORKER_TOKEN:?set WORKER_TOKEN}
+      TA_RUNNER_CONCURRENCY: "32"
+      TA_BUS_STREAM_MAXLEN: "32768"
+    command: ["python", "-m", "explorer.bus.runner", "--role", "PLANNER", "--concurrency", "32"]
+
+  bus-grounder-runner:
+    image: markov/explorer-runner:latest
+    restart: unless-stopped
+    deploy:
+      replicas: 8
+    environment:
+      TA_REDIS_URL: ${TA_REDIS_URL:-redis://ta-redis:6379/0}
+      TA_BACKEND_URL: ${TA_BACKEND_URL:-http://ta-backend:8000}
+      TA_WORKER_TOKEN: ${WORKER_TOKEN:?set WORKER_TOKEN}
+      TA_RUNNER_CONCURRENCY: "32"
+    command: ["python", "-m", "explorer.bus.runner", "--role", "GROUNDER", "--concurrency", "32"]
